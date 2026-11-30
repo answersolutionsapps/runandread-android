@@ -88,7 +88,7 @@ fun LibraryScreenView(
             uri?.let {
                 viewModel.loadEBookFromUri(it) { selected ->
                     selected?.let { onFileSelected(selected) } ?: run {
-                        Toast.makeText(context, "Invalid file selected. Please choose a valid book! \n [.pdf, .epub, .txt, .randr]", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "This file could not be opened. Please choose a valid book with readable text! \n [.pdf, .epub, .txt, .randr]", Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -211,7 +211,7 @@ fun LibraryScreenContent(
                     LazyColumn {
                         items(filterBooks) { book ->
                             LaunchedEffect(book.id) { // Runs once per book when it enters composition
-                                book.lazyCalculate { /* No-op or handle completion */ }
+                                book.calculate()
                             }
                             BookItemView(
                                 item = book,

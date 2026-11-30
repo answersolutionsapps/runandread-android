@@ -3,7 +3,6 @@ package com.answersolutions.runandread.data.model
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
@@ -24,7 +23,12 @@ sealed class RunAndReadBook {
     abstract val bookmarks: MutableList<Bookmark>
 
     abstract fun playerType(): BookPlayerType
-    abstract fun lazyCalculate(completion: () -> Unit)
+
+    /**
+     * Computes progress and total time for the library row and the player.
+     * Safe to call again: it returns right away once the state is calculated.
+     */
+    abstract suspend fun calculate()
 
     @Serializable
     data class BookUIState(
@@ -38,9 +42,6 @@ sealed class RunAndReadBook {
     @Transient
     protected val _state = MutableStateFlow(BookUIState())
     val viewState: StateFlow<BookUIState> get() = _state.asStateFlow()
-
-    @Transient
-    protected val coroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     companion object {
         fun sampleBooks(): List<RunAndReadBook> = listOf(
@@ -73,4 +74,23 @@ sealed class RunAndReadBook {
             )
         )
     }
+}
+
+/** Copy of this book with only the playback progress replaced. */
+fun RunAndReadBook.withProgress(
+    lastPosition: Int,
+    bookmarks: List<Bookmark>,
+    updated: Long
+): RunAndReadBook = when (this) {
+    is Book -> copy(
+        lastPosition = lastPosition,
+        bookmarks = bookmarks.toMutableList(),
+        updated = updated
+    )
+
+    is AudioBook -> copy(
+        lastPosition = lastPosition,
+        bookmarks = bookmarks.toMutableList(),
+        updated = updated
+    )
 }

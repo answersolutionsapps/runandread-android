@@ -12,11 +12,13 @@ import com.answersolutions.runandread.data.model.AudioBook
 import com.answersolutions.runandread.data.model.Book
 import com.answersolutions.runandread.data.model.Bookmark
 import com.answersolutions.runandread.data.repository.LibraryRepository
+import com.answersolutions.runandread.data.repository.VoiceRepository
 import com.answersolutions.runandread.data.model.EBookFile
 import com.answersolutions.runandread.data.model.RunAndReadBook
 import com.answersolutions.runandread.data.model.TextPart
 import com.answersolutions.runandread.voice.SimpleSpeakingCallBack
 import com.answersolutions.runandread.voice.SimpleSpeechProvider
+import com.answersolutions.runandread.voice.TtsTokenizer
 import com.answersolutions.runandread.voice.languageId
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.min
@@ -51,11 +54,55 @@ class LimitedDictionary(val limit: UInt) {
     }
 }
 
+/** The text that remains after skipping the first [page] pages. The last page is always kept. */
+fun List<String>.skipPages(page: Int): List<String> {
+    if (size <= 1) return this
+    return subList(page.coerceIn(0, lastIndex), size)
+}
+
+/**
+ * Applies the edits made in the settings screen on top of [current] (the version on disk).
+ * Everything else, in particular the playback position and the bookmarks, is kept.
+ * When pages are skipped, positions are shifted so they still point at the same words.
+ */
+fun applyBookEdits(
+    current: RunAndReadBook,
+    title: String,
+    author: String,
+    language: String,
+    voiceIdentifier: String,
+    voiceRate: Float,
+    skippedPages: Int
+): RunAndReadBook = when (current) {
+    is Book -> {
+        val newText = current.text.skipPages(skippedPages)
+        val removedPages = current.text.size - newText.size
+        val removedWords =
+            if (removedPages > 0) TtsTokenizer.tokenize(current.text.take(removedPages)).size else 0
+        current.copy(
+            title = title,
+            author = author,
+            language = language,
+            voiceIdentifier = voiceIdentifier,
+            voiceRate = voiceRate,
+            text = newText,
+            lastPosition = (current.lastPosition - removedWords).coerceAtLeast(0),
+            bookmarks = current.bookmarks
+                .filter { removedWords == 0 || it.position >= removedWords }
+                .map { if (removedWords == 0) it else it.copy(position = it.position - removedWords) }
+                .toMutableList()
+        )
+    }
+
+    is AudioBook -> current.copy(title = title, author = author, voiceRate = voiceRate)
+}
+
 @HiltViewModel
 class BookSettingsViewModel @Inject constructor(
     @ApplicationContext private val application: Context,
     private val repository: LibraryRepository,
-    private val prefsStore: PrefsStore
+    private val prefsStore: PrefsStore,
+    private val voiceRepository: VoiceRepository
 ) : ViewModel() {
 
     private var textToSpeech: SimpleSpeechProvider? = null
@@ -112,9 +159,17 @@ class BookSettingsViewModel @Inject constructor(
         if (bookState.value.book is AudioBook) {
             val book = (bookState.value.book as AudioBook)
             if (mediaPlayer == null) {
-                mediaPlayer = MediaPlayer().apply {
-                    setDataSource(book.audioFilePath)
-                    prepare()
+                try {
+                    mediaPlayer = MediaPlayer().apply {
+                        setDataSource(book.audioFilePath)
+                        prepare()
+                    }
+                } catch (e: Exception) {
+                    Timber.e(e, "Unable to play the audio sample")
+                    mediaPlayer?.release()
+                    mediaPlayer = null
+                    _viewState.value = _viewState.value.copy(showVoiceError = true)
+                    return
                 }
             }
 
@@ -131,6 +186,27 @@ class BookSettingsViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** Samples must not keep playing after the settings screen is left. */
+    private fun stopSamples() {
+        textToSpeech?.stop()
+        try {
+            mediaPlayer?.apply {
+                stop()
+                release()
+            }
+        } catch (e: IllegalStateException) {
+            Timber.e(e)
+        }
+        mediaPlayer = null
+    }
+
+    override fun onCleared() {
+        stopSamples()
+        textToSpeech?.shutdown()
+        textToSpeech = null
+        super.onCleared()
     }
 
     fun dismissVoiceError() {
@@ -227,6 +303,8 @@ class BookSettingsViewModel @Inject constructor(
 
     fun createANewBook(ebook: EBookFile) {
         Timber.d("BookSettingsScreenView.createANewBook=>")
+        // Set before the first suspension point: setUpBook() of the settings screen checks it.
+        _viewState.value = SettingsUIState(newBook = true, loading = true)
         viewModelScope.launch {
 
             val language = if (ebook.audioPath.isNotEmpty()) {
@@ -234,6 +312,8 @@ class BookSettingsViewModel @Inject constructor(
             } else {
                 Locale.getDefault().languageId()
             }
+            voiceRepository.ensureLoaded()
+            val voiceIdentifier = voiceRepository.bestVoiceFor(language)?.name ?: ""
             val book = if (ebook.audioPath.isNotEmpty()) {
                 AudioBook(
                     title = ebook.title,
@@ -255,7 +335,7 @@ class BookSettingsViewModel @Inject constructor(
                     title = ebook.title,
                     author = ebook.author,
                     language = language,
-                    voiceIdentifier = "en",
+                    voiceIdentifier = voiceIdentifier,
                     voiceRate = 1.0f,
                     text = ebook.content,
                     lastPosition = 0,
@@ -268,7 +348,7 @@ class BookSettingsViewModel @Inject constructor(
                 title = ebook.title,
                 author = ebook.author,
                 language = language,
-                voiceIdentifier = "en",
+                voiceIdentifier = voiceIdentifier,
                 voiceRate = ebook.rate,
                 text = ebook.content,
 
@@ -301,7 +381,10 @@ class BookSettingsViewModel @Inject constructor(
             author = author ?: _state.value.author,
             voiceRate = voiceRate ?: _state.value.voiceRate,
             language = language ?: _state.value.language,
-            voiceIdentifier = voiceIdentifier ?: _state.value.voiceIdentifier
+            // The old voice belongs to the old language: pick the best one for the new language.
+            voiceIdentifier = voiceIdentifier
+                ?: language?.let { voiceRepository.bestVoiceFor(it)?.name ?: "" }
+                ?: _state.value.voiceIdentifier
         )
         language?.let {
             recentSelectionsL.push(it)
@@ -310,6 +393,7 @@ class BookSettingsViewModel @Inject constructor(
 
     fun onCancel(onNewBook: () -> Unit, onUpdate: () -> Unit) {
         Timber.d("BookSettingsScreenView.onCancel=>")
+        stopSamples()
         viewModelScope.launch {
             if (_viewState.value.newBook) {
                 _viewState.value = _viewState.value.copy(newBook = false)
@@ -322,57 +406,46 @@ class BookSettingsViewModel @Inject constructor(
 
     fun onSave(completed: () -> Unit) {
         Timber.d("BookSettingsScreenView.onSave=>")
+        stopSamples()
         viewModelScope.launch {
             _viewState.value = _viewState.value.copy(loading = true)
+            val edited = bookState.value
+            val skippedPages = _viewState.value.selectedPage
+            val isNewBook = _viewState.value.newBook
 
-            withContext(Dispatchers.IO) {
-                _state.value.book?.let {
-                    val b = when (it) {
-                        is Book -> {
-                            val text = if (bookState.value.text.size > 1) {
-                                val from = _viewState.value.selectedPage
-                                val to = bookState.value.text.lastIndex
-                                bookState.value.text.subList(from, to)
-                            } else {
-                                bookState.value.text
-                            }
-                            it.copy(
-                                title = bookState.value.title,
-                                author = bookState.value.author,
-                                language = bookState.value.language,
-                                voiceIdentifier = bookState.value.voiceIdentifier,
-                                voiceRate = bookState.value.voiceRate,
-                                text = text,
-                            )
+            val saved = try {
+                edited.book?.let { book ->
+                    if (isNewBook) {
+                        applyBookEdits(
+                            book, edited.title, edited.author, edited.language,
+                            edited.voiceIdentifier, edited.voiceRate, skippedPages
+                        ).also {
+                            repository.addBook(it)
+                            repository.selectBook(it.id)
                         }
-
-                        is AudioBook -> {
-                            it.copy(
-                                title = bookState.value.title,
-                                author = bookState.value.author,
-                                voiceRate = bookState.value.voiceRate,
-                            )
-                        }
-                    }
-
-                    if (viewState.value.newBook) {
-                        repository.addBook(b)
-                        repository.selectBook(b.id)
                     } else {
-                        repository.updateBook(b)
+                        // Edit the version on disk, not the copy loaded when this screen opened:
+                        // the player may have saved a newer position and bookmarks since then.
+                        repository.updateBook(book.id) { current ->
+                            applyBookEdits(
+                                current, edited.title, edited.author, edited.language,
+                                edited.voiceIdentifier, edited.voiceRate, skippedPages
+                            )
+                        }
                     }
                 }
-                prefsStore.saveSelectedLanguages(recentSelectionsL.values)
+            } catch (e: IOException) {
+                Timber.e(e, "Unable to save the book")
+                null
             }
+            prefsStore.saveSelectedLanguages(recentSelectionsL.values)
 
-            // Back to UI thread
-            completed()
-            _viewState.value = _viewState.value.copy(loading = false)
-            mediaPlayer?.apply {
-                stop()
-                release()
+            if (saved != null) {
+                _state.value = _state.value.copy(book = saved, text = (saved as? Book)?.text ?: _state.value.text)
             }
-            mediaPlayer = null
+            // The book now exists in the library: the next visit of this screen edits a stored book.
+            _viewState.value = _viewState.value.copy(loading = false, newBook = false, selectedPage = 0)
+            completed()
         }
     }
 
