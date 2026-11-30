@@ -11,7 +11,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import javax.inject.Inject
 
 @HiltViewModel
@@ -73,8 +75,18 @@ class LibraryScreenViewModel @Inject constructor(
     fun loadEBookFromUri(uri: Uri, onLoaded:(EBookFile?)-> Unit) {
         viewModelScope.launch {
             _viewState.emit(_viewState.value.copy(loading = true))
-            onLoaded(fileRepository.getEBookFileFromUri(uri))
-            _viewState.emit(_viewState.value.copy(loading = false))
+            // A broken or unsupported file is reported to the user by the caller (null).
+            val eBookFile = try {
+                fileRepository.getEBookFileFromUri(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Unable to import the selected file")
+                null
+            } finally {
+                _viewState.emit(_viewState.value.copy(loading = false))
+            }
+            onLoaded(eBookFile)
         }
 
 
@@ -83,8 +95,17 @@ class LibraryScreenViewModel @Inject constructor(
     fun loadEBookFromClipboard(onLoaded:(EBookFile?)-> Unit) {
         viewModelScope.launch {
             _viewState.emit(_viewState.value.copy(loading = true))
-            onLoaded(fileRepository.getEbookFileFromClipboard())
-            _viewState.emit(_viewState.value.copy(loading = false))
+            val eBookFile = try {
+                fileRepository.getEbookFileFromClipboard()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Unable to read the clipboard")
+                null
+            } finally {
+                _viewState.emit(_viewState.value.copy(loading = false))
+            }
+            onLoaded(eBookFile)
         }
     }
 }

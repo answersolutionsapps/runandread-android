@@ -28,6 +28,9 @@ import com.answersolutions.runandread.ui.theme.RunAndReadTheme
 import com.answersolutions.runandread.ui.theme.largeSpace
 import com.answersolutions.runandread.voice.RunAndReadVoice
 import com.answersolutions.runandread.voice.languageId
+import com.answersolutions.runandread.voice.networkLabel
+import com.answersolutions.runandread.voice.qualityLabel
+import com.answersolutions.runandread.voice.sortedForLanguage
 import java.util.Locale
 
 @Preview(showBackground = true)
@@ -37,10 +40,10 @@ fun VoicePickerPreview() {
         VoicePicker(
             selectedLanguage = Locale.ENGLISH,
             availableVoices = listOf(
-                RunAndReadVoice("Voice 1", "en"),
-                RunAndReadVoice("Voice 2", "en"),
-                RunAndReadVoice("Voice 3", "en"),
-                RunAndReadVoice("Voice 4", "en")
+                RunAndReadVoice("Voice 1", "en", quality = 300, requiresNetworkConnection = true),
+                RunAndReadVoice("Voice 2", "en", quality = 400),
+                RunAndReadVoice("Voice 3", "en", quality = 500),
+                RunAndReadVoice("Voice 4", "en", quality = 200)
 
             ),
             defaultVoice = RunAndReadVoice("Voice 2", "en"),
@@ -56,15 +59,14 @@ fun VoicePickerPreview() {
 fun VoicePicker(
     selectedLanguage: Locale,
     availableVoices: List<RunAndReadVoice>,
-    defaultVoice: RunAndReadVoice,
+    defaultVoice: RunAndReadVoice?,
     onVoiceSelected: (RunAndReadVoice) -> Unit,
     onSave: (RunAndReadVoice) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val supportedVoices = remember {
-        availableVoices.filter {
-            it.locale.languageId() == selectedLanguage.languageId()
-        }
+    // Best voice first: offline, then quality, then latency.
+    val supportedVoices = remember(availableVoices, selectedLanguage) {
+        availableVoices.sortedForLanguage(selectedLanguage.languageId())
     }
 
     val selectedVoice = remember {
@@ -72,13 +74,16 @@ fun VoicePicker(
     }
 
     fun isSelected(voice: RunAndReadVoice): Boolean {
-       return voice.name == selectedVoice.value.name
+       return voice.name == selectedVoice.value?.name
     }
 
     AlertDialog(
         onDismissRequest = { onDismiss() },
         confirmButton = {
-            Button(onClick = { onSave(selectedVoice.value) }) {
+            Button(
+                enabled = selectedVoice.value != null,
+                onClick = { selectedVoice.value?.let(onSave) }
+            ) {
                 Text("Save")
             }
         },
@@ -117,8 +122,8 @@ fun VoicePicker(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .selectable(selected = (isSelected(voice))) {
-                                    selectedVoice.value = supportedVoices[index]
-                                    onVoiceSelected(selectedVoice.value)
+                                    selectedVoice.value = voice
+                                    onVoiceSelected(voice)
                                 },
                             headlineContent = {
                                 Text(
@@ -127,6 +132,16 @@ fun VoicePicker(
                                         MaterialTheme.colorScheme.surface
                                     } else {
                                         MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    "${voice.qualityLabel()} · ${voice.networkLabel()}",
+                                    color = if (isSelected(voice)) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
                                     }
                                 )
                             },

@@ -1,10 +1,13 @@
 package com.answersolutions.runandread.audio
 
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.core.net.toUri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -15,9 +18,14 @@ import com.answersolutions.runandread.data.model.Bookmark
 import com.answersolutions.runandread.ui.player.PlayerViewModel
 import com.answersolutions.runandread.ui.player.TextTimeRelationsTools.getCurrentBookmarkText
 import com.answersolutions.runandread.ui.player.TextTimeRelationsTools.getCurrentWordIndex
+import com.answersolutions.runandread.ui.player.TextTimeRelationsTools.sliderValueToPositionMs
 import com.answersolutions.runandread.voice.SpeakingCallBack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import timber.log.Timber
-import androidx.core.net.toUri
 
 class AudioBookPlayer(
     context: Context,
@@ -29,7 +37,10 @@ class AudioBookPlayer(
 
     private var mediaPlayer: ExoPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var isPlaying = false
+    private var isReady = false
+    private var playOnReady = false
 
     private var nextPartStartTime = 0
     private var currentStartTime = 0
@@ -37,102 +48,149 @@ class AudioBookPlayer(
 
     init {
         val book = speakingCallback.book as AudioBook
-        mediaPlayer = ExoPlayer.Builder(context).build().apply {
-            val player = this
-            val mediaItem = MediaItem.fromUri(book.audioFilePath.toUri())
-            setMediaItem(mediaItem)
-            prepare()
-            pause()
-            seekTo((book.lastPosition * 1000L))
-            playbackParameters = PlaybackParameters(book.voiceRate)
+        mediaPlayer = ExoPlayer.Builder(context)
+            // ExoPlayer handles audio focus (calls, other players) and unplugged headphones itself.
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build().apply {
+                val player = this
+                val mediaItem = MediaItem.fromUri(book.audioFilePath.toUri())
+                setMediaItem(mediaItem)
+                prepare()
+                pause()
+                seekTo((book.lastPosition * 1000L))
+                playbackParameters = PlaybackParameters(book.voiceRate)
 
-            addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    Timber.d("onPlaybackStateChanged: $state")
-                    when (state) {
-                        Player.STATE_ENDED -> {
+                addListener(object : Player.Listener {
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        // Keep the UI in sync when ExoPlayer pauses on its own.
+                        val pausedBySystem = !playWhenReady && (
+                                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                                        reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
+                        if (pausedBySystem && this@AudioBookPlayer.isPlaying) {
+                            Timber.d("Paused by the system, reason: $reason")
+                            handler.removeCallbacksAndMessages(null)
                             this@AudioBookPlayer.isPlaying = false
-                            speakingCallback.onCompleted()
+                            speakingCallback.onStop()
                         }
+                    }
 
-                        Player.STATE_READY -> {
-                            Timber.d("STATE_READY1: ${book.viewState.value.totalTimeSeconds}")
-                            if (book.viewState.value.totalTimeSeconds == 0L) {
-                                book.lazyCalculate {
-                                    speakingCallback.onReady(uiState = PlayerViewModel.PlayerUIState(
-                                        progress = (book.lastPosition / book.voiceRate),
-                                        totalTimeString = book.viewState.value.totalTime,
-                                        progressTime = book.viewState.value.progressTime,
-                                        sliderRange = 0f..book.viewState.value.totalTimeSeconds.toFloat(),
-                                        totalTime = book.viewState.value.totalTimeSeconds.toDouble(),
-                                        bookmarks = book.bookmarks.map {
-                                            it.title = titleForAudioBookmark(book, it.position); it
-                                        }
-                                    ))
-                                }
-                            } else {
-                                Timber.d("STATE_READY2: ${player.currentPosition}")
-                                frame = emptyList()
-                                val elapsedSeconds = player.currentPosition / 1000
-                                val elapsedTimeToShow =
-                                    (elapsedSeconds / book.voiceRate).toDouble()
-                                        .formatSecondsToHMS()
-                                val hState = speakingCallback.highlightingState.value
-                                if ((frame.isEmpty() || elapsedSeconds >= (nextPartStartTime / 1000.0))) {
-                                    val textFrame = book.getCurrentText(elapsedMilliseconds = elapsedSeconds.toDouble())
-                                    frame =
-                                        textFrame.text.trim().split(" ").filter { it.isNotEmpty() }
+                    override fun onPlayerError(error: PlaybackException) {
+                        Timber.e(error, "Audio playback failed")
+                        handler.removeCallbacksAndMessages(null)
+                        this@AudioBookPlayer.isPlaying = false
+                        speakingCallback.onUpdateUI(
+                            speakingCallback.viewState.value.copy(
+                                isLoading = false,
+                                isSpeaking = false,
+                                error = "Unable to play the audio of this book."
+                            )
+                        )
+                    }
+
+                    override fun onPlaybackStateChanged(state: Int) {
+                        Timber.d("onPlaybackStateChanged: $state")
+                        when (state) {
+                            Player.STATE_ENDED -> {
+                                handler.removeCallbacksAndMessages(null)
+                                this@AudioBookPlayer.isPlaying = false
+                                speakingCallback.onCompleted()
+                            }
+
+                            Player.STATE_READY -> {
+                                if (!isReady) {
+                                    isReady = true
+                                    scope.launch {
+                                        book.calculate()
+                                        speakingCallback.onReady(
+                                            uiState = PlayerViewModel.PlayerUIState(
+                                                isLoading = false,
+                                                progress = (book.lastPosition / book.voiceRate),
+                                                totalTimeString = book.viewState.value.totalTime,
+                                                progressTime = book.viewState.value.progressTime,
+                                                sliderRange = 0f..book.viewState.value.totalTimeSeconds.toFloat(),
+                                                totalTime = book.viewState.value.totalTimeSeconds.toDouble(),
+                                                bookmarks = book.bookmarks.map {
+                                                    if (it.title.isEmpty()) {
+                                                        it.copy(
+                                                            title = titleForAudioBookmark(
+                                                                book,
+                                                                it.position
+                                                            )
+                                                        )
+                                                    } else it
+                                                }
+                                            ))
+                                    }
+                                } else {
+                                    Timber.d("STATE_READY2: ${player.currentPosition}")
+                                    val elapsedSeconds = player.currentPosition / 1000
+                                    val elapsedTimeToShow =
+                                        (elapsedSeconds / book.voiceRate).toDouble()
+                                            .formatSecondsToHMS()
+                                    val hState = speakingCallback.highlightingState.value
+                                    val textFrame =
+                                        book.getCurrentText(elapsedMilliseconds = player.currentPosition.toDouble())
+                                    frame = textFrame.text.trim().split(" ").filter { it.isNotEmpty() }
                                     nextPartStartTime =
                                         textFrame.nextStartTime ?: (textFrame.startTimeMms + 30_000)
                                     currentStartTime = textFrame.startTimeMms
-                                }
-                                val currentWordIndexInFrame = getCurrentWordIndex(
-                                    elapsedSeconds.toDouble(),
-                                    frame,
-                                    currentStartTime,
-                                    nextPartStartTime
-                                )
-                                speakingCallback.onProgressUpdate(
-                                    updatedBook = book.copy(
-                                        lastPosition = elapsedSeconds.toInt(),
-                                        updated = System.currentTimeMillis()
-                                    ),
-                                    speakingCallback.viewState.value.copy(
-                                        progress = (elapsedSeconds / book.voiceRate),
-                                        progressTime = elapsedTimeToShow
-                                    ),
-                                    hState.copy(
-                                        currentWordIndexInFrame = currentWordIndexInFrame,
-                                        currentFrame = frame
+                                    val currentWordIndexInFrame = getCurrentWordIndex(
+                                        elapsedSeconds.toDouble(),
+                                        frame,
+                                        currentStartTime,
+                                        nextPartStartTime
                                     )
-                                )
-                                if (playOnReady) {
-                                    playOnReady = false
-                                    onPlay(source = 2)
+                                    val currentBook =
+                                        speakingCallback.book as? AudioBook ?: book
+                                    speakingCallback.onProgressUpdate(
+                                        updatedBook = currentBook.copy(
+                                            lastPosition = elapsedSeconds.toInt(),
+                                            updated = System.currentTimeMillis()
+                                        ),
+                                        speakingCallback.viewState.value.copy(
+                                            progress = (elapsedSeconds / book.voiceRate),
+                                            progressTime = elapsedTimeToShow
+                                        ),
+                                        hState.copy(
+                                            currentWordIndexInFrame = currentWordIndexInFrame,
+                                            currentFrame = frame
+                                        )
+                                    )
+                                    if (playOnReady) {
+                                        playOnReady = false
+                                        onPlay(source = 2)
+                                    }
                                 }
                             }
-                        }
 
-                        Player.STATE_BUFFERING -> {
+                            Player.STATE_BUFFERING -> {
 
-                        }
+                            }
 
-                        Player.STATE_IDLE -> {
+                            Player.STATE_IDLE -> {
 
+                            }
                         }
                     }
-                }
-            })
-        }
+                })
+            }
     }
 
     override fun onPlay(source: Int) {
 
         mediaPlayer?.apply {
-                play()
-                this@AudioBookPlayer.isPlaying = true
-                speakingCallback.onStart()
-                startProgressUpdates()
+            play()
+            this@AudioBookPlayer.isPlaying = true
+            speakingCallback.onStart()
+            startProgressUpdates()
         } ?: Timber.e("onPlay() called but mediaPlayer is null")
     }
 
@@ -142,6 +200,7 @@ class AudioBookPlayer(
 
     override fun onStopSpeaking() {
         handler.removeCallbacksAndMessages(null) // Always clear pending progress callbacks
+        playOnReady = false
         mediaPlayer?.takeIf { this@AudioBookPlayer.isPlaying }?.apply {
             pause()
             this@AudioBookPlayer.isPlaying = false
@@ -150,6 +209,8 @@ class AudioBookPlayer(
     }
 
     override fun onClose() {
+        handler.removeCallbacksAndMessages(null)
+        scope.cancel()
         mediaPlayer?.apply {
             stop()
             release()
@@ -158,43 +219,40 @@ class AudioBookPlayer(
         isPlaying = false
     }
 
-    override fun onFastForward() {
+    /**
+     * Seeks and keeps the play/pause state: a paused book stays paused.
+     * [resume] forces playback after the seek (used by bookmarks).
+     */
+    private fun seekToPosition(positionMs: Long, resume: Boolean = isPlaying || playOnReady) {
         mediaPlayer?.apply {
             pause()
-            playOnReady = true
-            val newPosition = (currentPosition + (SEEK_STEP_AUDIO * 1000L)).coerceAtMost(duration)
-            Timber.d("fastForward: $newPosition")
+            playOnReady = resume
+            val upperBound = if (duration > 0) duration else Long.MAX_VALUE
+            val newPosition = positionMs.coerceIn(0L, upperBound)
+            Timber.d("seekToPosition: $newPosition")
             seekTo(newPosition)
         }
+    }
+
+    override fun onFastForward() {
+        mediaPlayer?.let { seekToPosition(it.currentPosition + (SEEK_STEP_AUDIO * 1000L)) }
     }
 
     override fun onRewind() {
-        mediaPlayer?.apply {
-            pause()
-            playOnReady = true
-            val newPosition = (currentPosition - (SEEK_STEP_AUDIO * 1000L)).coerceAtLeast(0L)
-            seekTo(newPosition)
-        }
+        mediaPlayer?.let { seekToPosition(it.currentPosition - (SEEK_STEP_AUDIO * 1000L)) }
     }
 
     override fun onUserChangePosition(value: Float) {
-        mediaPlayer?.apply {
-            pause()
-            playOnReady = true
-            val newPosition = (value.toInt() * 1000L).coerceAtMost(duration)
-            seekTo(newPosition)
+        val book = speakingCallback.book as? AudioBook ?: return
+        mediaPlayer?.let {
+            // The slider shows listening time (media time divided by the rate).
+            seekToPosition(sliderValueToPositionMs(value, book.voiceRate, it.duration))
         }
     }
 
-    private var playOnReady = false
     override fun onPlayFromBookmark(position: Int) {
         frame = emptyList()
-        onStopSpeaking()
-        mediaPlayer?.apply {
-            pause()
-            playOnReady = true
-            seekTo((position * 1000L).coerceAtMost(mediaPlayer?.duration ?: 0L))
-        }
+        seekToPosition(position * 1000L, resume = true)
     }
 
     override fun onDeleteBookmark(bookmark: Bookmark) {
@@ -213,13 +271,18 @@ class AudioBookPlayer(
     override fun onSaveBookmark() {
         mediaPlayer?.let { player ->
             val book = speakingCallback.book as AudioBook
-            val elapsedSeconds = player.currentPosition / 1000
-            val b = Bookmark(elapsedSeconds.toInt())
-            b.title = titleForAudioBookmark(book, elapsedSeconds.toInt())
-            book.bookmarks.add(b)
-            speakingCallback.onUpdateUI(speakingCallback.viewState.value.copy(
-                bookmarks = book.bookmarks
-            ))
+            val elapsedSeconds = (player.currentPosition / 1000).toInt()
+            book.bookmarks.add(
+                Bookmark(
+                    position = elapsedSeconds,
+                    title = titleForAudioBookmark(book, elapsedSeconds)
+                )
+            )
+            speakingCallback.onUpdateUI(
+                speakingCallback.viewState.value.copy(
+                    bookmarks = book.bookmarks.toList()
+                )
+            )
         }
 
     }
@@ -232,6 +295,8 @@ class AudioBookPlayer(
     }
 
     private fun startProgressUpdates() {
+        // A seek while playing calls onPlay again: never run two progress loops at once.
+        handler.removeCallbacksAndMessages(null)
         handler.post(object : Runnable {
             override fun run() {
                 mediaPlayer?.let {

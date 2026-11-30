@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +35,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,6 +84,7 @@ fun PlayerScreenPreview() {
                     Bookmark(9, "Test 9"),
                     Bookmark(9, "Test 9")
                 ),
+                isLoading = false,
                 isSpeaking = false,
                 progressTime = "00:00",
                 progress = 50f,
@@ -201,7 +205,9 @@ fun PlayerScreenContent(
             },
             bottomBar = {
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    // The app draws edge to edge: keep the controls above the system navigation bar.
+                    modifier = Modifier.navigationBarsPadding()
                 ) {
                     selectedBook?.let {
                         Spacer(modifier = Modifier.padding(vertical = normalSpace))
@@ -227,11 +233,17 @@ fun PlayerScreenContent(
                                 vertical = largeSpace
                             )
                         ) {
+                            // While dragging, the thumb follows the finger and playback is
+                            // left alone. The seek happens once, when the finger is lifted.
+                            var dragValue by remember { mutableStateOf<Float?>(null) }
                             Slider(
-                                value = uiState.progress,
+                                value = (dragValue ?: uiState.progress)
+                                    .coerceIn(sliderRange.start, sliderRange.endInclusive),
                                 valueRange = sliderRange,
-                                onValueChange = { value ->
-                                    onEvent(PlayerEvent.SliderValueChange(value))
+                                onValueChange = { value -> dragValue = value },
+                                onValueChangeFinished = {
+                                    dragValue?.let { onEvent(PlayerEvent.SliderValueChange(it)) }
+                                    dragValue = null
                                 },
                                 colors = SliderDefaults.colors(
                                     thumbColor = colorScheme.primary,
@@ -329,7 +341,8 @@ fun PlayerScreenContent(
             }
         )
 
-        if (uiState.totalTimeString.isEmpty() || uiState.totalTimeString.endsWith("00:00")) {
+        val overlayMessage = uiState.error ?: "Loading book..".takeIf { uiState.isLoading }
+        if (overlayMessage != null) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -345,12 +358,14 @@ fun PlayerScreenContent(
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CircularProgressIndicator(
-                        color = colorScheme.background,
-                        modifier = Modifier.padding(largeSpace)
-                    )
+                    if (uiState.error == null) {
+                        CircularProgressIndicator(
+                            color = colorScheme.background,
+                            modifier = Modifier.padding(largeSpace)
+                        )
+                    }
                     Text(
-                        "Loading book..",
+                        overlayMessage,
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.headlineSmall,
                         color = colorScheme.background,

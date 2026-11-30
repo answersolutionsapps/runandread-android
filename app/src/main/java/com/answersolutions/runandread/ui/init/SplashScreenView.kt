@@ -77,24 +77,19 @@ fun SplashScreenContent() {
     }
 }
 
-@OptIn(DelicateCoroutinesApi::class)
 @Composable
 fun SplashScreenView(
     onNavigate: (Screen) -> Unit,
     libraryViewModel: LibraryScreenViewModel
 ) {
     val selectedBook = libraryViewModel.selectedBook.collectAsState()
-    LaunchedEffect(selectedBook) {
-        val deferred = GlobalScope.async(Dispatchers.IO) {
-            Thread.sleep(1000)
-        }
-        GlobalScope.launch(Dispatchers.Main) {
-            deferred.await()
-            if (selectedBook.value == null) {
-                onNavigate(Screen.Home)
-            } else {
-                onNavigate(Screen.Player)
-            }
+    // Tied to this screen: cancelled if the splash leaves the composition before the delay ends.
+    LaunchedEffect(Unit) {
+        delay(1000)
+        if (selectedBook.value == null) {
+            onNavigate(Screen.Home)
+        } else {
+            onNavigate(Screen.Player)
         }
     }
     SplashScreenContent()

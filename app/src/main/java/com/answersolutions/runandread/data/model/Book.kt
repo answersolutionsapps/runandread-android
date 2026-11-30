@@ -1,10 +1,9 @@
 package com.answersolutions.runandread.data.model
 
 import com.answersolutions.extensions.formatSecondsToHMS
+import com.answersolutions.runandread.voice.TtsTokenizer
 import com.answersolutions.runandread.voice.languageId
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -13,7 +12,7 @@ import java.util.*
 @Serializable
 data class Bookmark(
     val position: Int,
-    var title: String = ""
+    val title: String = ""
 )
 
 
@@ -35,38 +34,24 @@ data class Book(
 
     override fun playerType(): BookPlayerType = BookPlayerType.TTS
 
-    override fun lazyCalculate(completion: () -> Unit) {
-        _state.value = _state.value.copy(isCalculating = true)
-        coroutineScope.launch(Dispatchers.IO) {
-            val words = text.flatMap { it.split(Regex("\\s+")) }.filter { it.isNotEmpty() }
-            val (totalSeconds, wordsCount) = calculateTotalDuration(words)
-            val elapsedSeconds = calculateElapsedTime(words, lastPosition)
-
-            withContext(Dispatchers.Main) {
-                _state.value = BookUIState(
-                    isCompleted = (lastPosition + 5) >= wordsCount,
-                    isCalculating = false,
-                    progressTime = elapsedSeconds.formatSecondsToHMS(),
-                    totalTime = totalSeconds.formatSecondsToHMS(),
-                    totalTimeSeconds = wordsCount.toLong() //for text book we measure in words
-                )
-                completion()
-            }
-            coroutineScope.cancel()
+    override suspend fun calculate() {
+        if (!_state.value.isCalculating) return
+        _state.value = withContext(Dispatchers.Default) {
+            // Same tokenizer as SpeechBookPlayer, so lastPosition and the totals use the same units.
+            val words = TtsTokenizer.tokenize(text)
+            val prefix = TtsTokenizer.prefixCharCounts(words)
+            val totalSeconds =
+                TtsTokenizer.elapsedSeconds(prefix, words.size, SECONDS_PER_CHARACTER, voiceRate)
+            val elapsedSeconds =
+                TtsTokenizer.elapsedSeconds(prefix, lastPosition, SECONDS_PER_CHARACTER, voiceRate)
+            BookUIState(
+                isCompleted = (lastPosition + 5) >= words.size,
+                isCalculating = false,
+                progressTime = elapsedSeconds.formatSecondsToHMS(),
+                totalTime = totalSeconds.formatSecondsToHMS(),
+                totalTimeSeconds = words.size.toLong() //for text book we measure in words
+            )
         }
-    }
-
-    private fun calculateTotalDuration(words: List<String>): Pair<Double, Int> {
-
-        val totalSeconds = (words.joinToString(" ").length * SECONDS_PER_CHARACTER) / voiceRate.toDouble()
-        return Pair(totalSeconds, words.size)
-    }
-
-
-    private fun calculateElapsedTime(words: List<String>, progress: Int): Double {
-        return (words.take(progress)
-            .joinToString(" ").length * SECONDS_PER_CHARACTER) / voiceRate.toDouble()
-
     }
 
     companion object {
