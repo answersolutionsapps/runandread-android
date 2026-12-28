@@ -15,6 +15,7 @@ import com.answersolutions.runandread.data.repository.LibraryRepository
 import com.answersolutions.runandread.data.repository.VoiceRepository
 import com.answersolutions.runandread.data.model.EBookFile
 import com.answersolutions.runandread.data.model.RunAndReadBook
+import com.answersolutions.runandread.data.model.settingsSpeed
 import com.answersolutions.runandread.data.model.TextPart
 import com.answersolutions.runandread.voice.SimpleSpeakingCallBack
 import com.answersolutions.runandread.voice.SimpleSpeechProvider
@@ -84,7 +85,8 @@ fun applyBookEdits(
             author = author,
             language = language,
             voiceIdentifier = voiceIdentifier,
-            voiceRate = voiceRate,
+            voiceRate = current.speedAfterEdit(voiceRate),
+            settingsRate = voiceRate,
             text = newText,
             lastPosition = (current.lastPosition - removedWords).coerceAtLeast(0),
             bookmarks = current.bookmarks
@@ -94,8 +96,20 @@ fun applyBookEdits(
         )
     }
 
-    is AudioBook -> current.copy(title = title, author = author, voiceRate = voiceRate)
+    is AudioBook -> current.copy(
+        title = title,
+        author = author,
+        voiceRate = current.speedAfterEdit(voiceRate),
+        settingsRate = voiceRate
+    )
 }
+
+/**
+ * A speed changed in settings is also the speed to play at. An unchanged one leaves the
+ * speed set in the player alone, for example when only the title was edited.
+ */
+private fun RunAndReadBook.speedAfterEdit(edited: Float): Float =
+    if (edited == settingsSpeed) voiceRate else edited
 
 @HiltViewModel
 class BookSettingsViewModel @Inject constructor(
@@ -274,7 +288,7 @@ class BookSettingsViewModel @Inject constructor(
                         author = book.author,
                         language = book.language,
                         voiceIdentifier = book.voiceIdentifier,
-                        voiceRate = book.voiceRate,
+                        voiceRate = book.settingsSpeed,
                         text = book.text,
                         audioPath = "",
                         parts = emptyList(),
@@ -288,7 +302,7 @@ class BookSettingsViewModel @Inject constructor(
                         author = book.author,
                         language = book.language,
                         voiceIdentifier = "",
-                        voiceRate = book.voiceRate,
+                        voiceRate = book.settingsSpeed,
                         text = emptyList(),
                         audioPath = book.audioFilePath,
                         parts = book.parts,

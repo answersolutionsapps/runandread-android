@@ -29,7 +29,8 @@ data class Book(
     override val lastPosition: Int,
     @SerialName("created")
     override val updated: Long,
-    override val bookmarks: MutableList<Bookmark> = mutableListOf()
+    override val bookmarks: MutableList<Bookmark> = mutableListOf(),
+    override val settingsRate: Float? = null
 ) : RunAndReadBook() {
 
     override fun playerType(): BookPlayerType = BookPlayerType.TTS
