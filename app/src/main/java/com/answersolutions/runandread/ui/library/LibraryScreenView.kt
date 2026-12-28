@@ -223,7 +223,9 @@ fun LibraryScreenContent(
                 } else {
                     LazyColumn {
                         items(filterBooks) { book ->
-                            LaunchedEffect(book.id) { // Runs once per book when it enters composition
+                            // Per loaded copy, not per id: a reloaded library holds new copies of the
+                            // same books, and with the id their times were never calculated.
+                            LaunchedEffect(System.identityHashCode(book)) {
                                 book.calculate()
                             }
                             BookItemView(
