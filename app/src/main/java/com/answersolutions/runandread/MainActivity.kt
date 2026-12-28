@@ -18,6 +18,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.answersolutions.runandread.ui.navigation.NavigationViewModel
 import com.answersolutions.runandread.ui.about.AboutScreen
+import com.answersolutions.runandread.ui.article.ArticleImportScreen
 import com.answersolutions.runandread.ui.library.LibraryScreenView
 import com.answersolutions.runandread.ui.library.LibraryScreenViewModel
 import com.answersolutions.runandread.ui.init.SplashScreenView
@@ -39,6 +40,7 @@ sealed class Screen(val route: String) {
     data object BookSettings : Screen("settings")
     data object About : Screen("about")
     data object Player : Screen("player")
+    data object ArticleImport : Screen("article")
 }
 
 @AndroidEntryPoint
@@ -93,6 +95,20 @@ class MainActivity : ComponentActivity() {
                             },
                             onFileSelected = {
                                 bookSettingsViewModel.createANewBook(it)
+                                navigationViewModel.navigateTo(Screen.BookSettings)
+                            },
+                            onLinkSelected = {
+                                navigationViewModel.navigateTo(Screen.ArticleImport)
+                            }
+                        )
+                    }
+                    composable(Screen.ArticleImport.route) {
+                        ArticleImportScreen(
+                            onNavigateBack = { navigationViewModel.popBack() },
+                            onArticleSelected = { article ->
+                                bookSettingsViewModel.createANewBook(article.toEBookFile())
+                                // The settings screen goes back to the library, as after a file.
+                                navigationViewModel.popBack()
                                 navigationViewModel.navigateTo(Screen.BookSettings)
                             }
                         )
