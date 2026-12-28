@@ -12,6 +12,8 @@ import com.answersolutions.runandread.data.model.AudioBook
 import com.answersolutions.runandread.data.model.Book
 import com.answersolutions.runandread.data.model.Bookmark
 import com.answersolutions.runandread.data.model.RunAndReadBook
+import com.answersolutions.runandread.data.model.settingsSpeed
+import com.answersolutions.runandread.data.model.withPlayerSpeed
 import com.answersolutions.runandread.data.model.withProgress
 import com.answersolutions.runandread.data.repository.LibraryRepository
 import com.answersolutions.runandread.data.repository.PlayerStateRepository
@@ -152,7 +154,10 @@ class PlayerViewModel @Inject constructor(
         val progressTime: String = "00:00",
         val totalTimeString: String = "00:00",
         val bookmarks: List<Bookmark> = emptyList(),
-        val sliderRange: ClosedFloatingPointRange<Float> = 0f..0f
+        val sliderRange: ClosedFloatingPointRange<Float> = 0f..0f,
+        val speed: Float = 1f,
+        /** The speed chosen in settings, which the player can return to. */
+        val settingsSpeed: Float = 1f
     )
 
     data class HighlightingUIState(
@@ -172,9 +177,9 @@ class PlayerViewModel @Inject constructor(
     private val _state = MutableStateFlow(PlayerUIState())
     override val viewState: StateFlow<PlayerUIState> get() = _state.asStateFlow()
     override fun onUpdateUI(state: PlayerUIState) {
-        viewModelScope.launch {
-            _state.emit(state)
-        }
+        // Not in a coroutine: it could run after the player has already built its next state
+        // on top of the old one, and that would undo this update.
+        _state.value = state
     }
 
     fun setUpBook() {
@@ -285,6 +290,22 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /** The new speed is heard right away and kept for this book. The one in settings stays. */
+    fun changeSpeed(speed: Float) {
+        val current = book ?: return
+        if (_state.value.isLoading || current.voiceRate == speed) return
+        book = current.withPlayerSpeed(speed)
+        _state.value = _state.value.copy(speed = speed)
+        viewModelScope.launch {
+            playerUseCase.setSpeed(speed)
+            try {
+                libraryRepository.updateBook(current.id) { it.withPlayerSpeed(speed) }
+            } catch (e: IOException) {
+                Timber.e(e, "Unable to save the book speed")
+            }
+        }
+    }
+
     override fun onCompleted() {
         resetSpeakingState()
         saveBookChanges()
@@ -298,7 +319,10 @@ class PlayerViewModel @Inject constructor(
 
     override fun onReady(uiState: PlayerUIState) {
         viewModelScope.launch {
-            _state.value = uiState
+            _state.value = uiState.copy(
+                speed = book?.voiceRate ?: 1f,
+                settingsSpeed = book?.settingsSpeed ?: 1f
+            )
         }
     }
 

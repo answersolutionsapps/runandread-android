@@ -54,6 +54,7 @@ import com.answersolutions.runandread.data.model.RunAndReadBook
 import com.answersolutions.runandread.ui.components.NiceRoundButton
 import com.answersolutions.runandread.ui.player.components.BookmarksSectionView
 import com.answersolutions.runandread.ui.player.components.HorizontallyScrolledTextView
+import com.answersolutions.runandread.ui.player.components.SpeedControlView
 import com.answersolutions.runandread.ui.theme.RunAndReadTheme
 import com.answersolutions.runandread.ui.theme.doubleLargeSpace
 import com.answersolutions.runandread.ui.theme.largeSpace
@@ -334,8 +335,12 @@ fun PlayerScreenContent(
                             diameter = 44.dp,
                             clickHandler = { onEvent(PlayerEvent.AddBookmark) }
                         )
-                        Spacer(modifier = Modifier.width(smallSpace))
-
+                        Spacer(modifier = Modifier.width(normalSpace))
+                        SpeedControlView(
+                            speed = uiState.speed,
+                            settingsSpeed = uiState.settingsSpeed,
+                            onSpeedSelected = { onEvent(PlayerEvent.SpeedSelected(it)) }
+                        )
                     }
                 }
             }

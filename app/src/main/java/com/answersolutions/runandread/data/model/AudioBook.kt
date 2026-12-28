@@ -28,7 +28,8 @@ data class AudioBook(
     val voice: String,
     val model: String,
     @SerialName("book_source")
-    val bookSource: String
+    val bookSource: String,
+    override val settingsRate: Float? = null
 ) : RunAndReadBook() {
 
     override fun playerType(): BookPlayerType = BookPlayerType.AUDIO

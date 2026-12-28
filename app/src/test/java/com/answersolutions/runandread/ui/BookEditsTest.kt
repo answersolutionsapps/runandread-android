@@ -1,5 +1,10 @@
 package com.answersolutions.runandread.ui
 
+import java.util.Locale
+import com.answersolutions.runandread.ui.settings.components.SPEECH_SPEEDS
+import com.answersolutions.runandread.ui.player.components.speedAfter
+import com.answersolutions.runandread.ui.player.components.speedLabel
+import com.answersolutions.runandread.data.model.withPlayerSpeed
 import com.answersolutions.runandread.data.model.AudioBook
 import com.answersolutions.runandread.data.model.Book
 import com.answersolutions.runandread.data.model.Bookmark
@@ -132,6 +137,42 @@ class BookEditsTest {
         assertEquals(120, edited.lastPosition)
         assertEquals(listOf(Bookmark(60, "one minute")), edited.bookmarks)
         assertEquals("/audio.mp3", edited.audioFilePath)
+    }
+
+    @Test
+    fun `the player speed does not replace the one in settings`() {
+        val saved = book(lastPosition = 7)
+
+        val faster = saved.withPlayerSpeed(1.1f).withPlayerSpeed(2f) as Book
+        assertEquals(saved.copy(voiceRate = 2f, settingsRate = 1f), faster)
+
+        // Only the title was edited in settings: the player keeps its speed.
+        val renamed = applyBookEdits(faster, "New", "Author", "en_US", "voice", 1f, 0)
+        assertEquals(2f, renamed.voiceRate)
+        assertEquals(1f, renamed.settingsRate)
+
+        // Another speed chosen in settings is used right away.
+        val edited = applyBookEdits(faster, "New", "Author", "en_US", "voice", 1.5f, 0)
+        assertEquals(1.5f, edited.voiceRate)
+        assertEquals(1.5f, edited.settingsRate)
+    }
+
+    @Test
+    fun `tapping goes through every speed and starts over`() {
+        val visited = generateSequence(speedAfter(1f)) { speedAfter(it) }
+            .take(SPEECH_SPEEDS.size).toList()
+
+        assertEquals(listOf(1.1f, 1.25f, 1.5f, 2f, 0.25f, 0.5f, 0.75f, 0.9f, 1f), visited)
+        // A speed that is not on the list, from an imported audiobook.
+        assertEquals(1.5f, speedAfter(1.3f))
+    }
+
+    @Test
+    fun `speed labels drop useless zeros`() {
+        assertEquals(
+            listOf("0.25×", "0.5×", "0.75×", "0.9×", "1×", "1.1×", "1.25×", "1.5×", "2×"),
+            SPEECH_SPEEDS.map { speedLabel(it, Locale.US) }
+        )
     }
 
     @Test

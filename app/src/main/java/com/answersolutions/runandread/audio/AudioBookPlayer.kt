@@ -131,9 +131,12 @@ class AudioBookPlayer(
                                     }
                                 } else {
                                     Timber.d("STATE_READY2: ${player.currentPosition}")
+                                    // The speed may have changed since the player was made.
+                                    val currentBook =
+                                        speakingCallback.book as? AudioBook ?: book
                                     val elapsedSeconds = player.currentPosition / 1000
                                     val elapsedTimeToShow =
-                                        (elapsedSeconds / book.voiceRate).toDouble()
+                                        (elapsedSeconds / currentBook.voiceRate).toDouble()
                                             .formatSecondsToHMS()
                                     val hState = speakingCallback.highlightingState.value
                                     val textFrame =
@@ -148,15 +151,13 @@ class AudioBookPlayer(
                                         currentStartTime,
                                         nextPartStartTime
                                     )
-                                    val currentBook =
-                                        speakingCallback.book as? AudioBook ?: book
                                     speakingCallback.onProgressUpdate(
                                         updatedBook = currentBook.copy(
                                             lastPosition = elapsedSeconds.toInt(),
                                             updated = System.currentTimeMillis()
                                         ),
                                         speakingCallback.viewState.value.copy(
-                                            progress = (elapsedSeconds / book.voiceRate),
+                                            progress = (elapsedSeconds / currentBook.voiceRate),
                                             progressTime = elapsedTimeToShow
                                         ),
                                         hState.copy(
@@ -247,6 +248,30 @@ class AudioBookPlayer(
         mediaPlayer?.let {
             // The slider shows listening time (media time divided by the rate).
             seekToPosition(sliderValueToPositionMs(value, book.voiceRate, it.duration))
+        }
+    }
+
+    override fun onSpeedChange(speed: Float) {
+        val book = speakingCallback.book as? AudioBook ?: return
+        mediaPlayer?.let { player ->
+            player.playbackParameters = PlaybackParameters(speed)
+            val elapsedSeconds = player.currentPosition / 1000
+            val totalSeconds = player.duration.coerceAtLeast(0L) / 1000 / speed
+            // Bookmark titles start with the listening time, which depends on the speed.
+            val updatedBookmarks =
+                book.bookmarks.map { it.copy(title = titleForAudioBookmark(book, it.position)) }
+            book.bookmarks.clear()
+            book.bookmarks.addAll(updatedBookmarks)
+            speakingCallback.onUpdateUI(
+                speakingCallback.viewState.value.copy(
+                    progress = elapsedSeconds / speed,
+                    progressTime = (elapsedSeconds / speed).toDouble().formatSecondsToHMS(),
+                    totalTimeString = totalSeconds.toDouble().formatSecondsToHMS(),
+                    totalTime = totalSeconds.toDouble(),
+                    sliderRange = 0f..totalSeconds,
+                    bookmarks = updatedBookmarks
+                )
+            )
         }
     }
 

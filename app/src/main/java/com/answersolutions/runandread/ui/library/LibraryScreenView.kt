@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -74,7 +75,8 @@ fun LibraryScreenView(
     viewModel: LibraryScreenViewModel,
     onSelect: (RunAndReadBook) -> Unit,
     onAboutClicked: () -> Unit,
-    onFileSelected: (EBookFile) -> Unit
+    onFileSelected: (EBookFile) -> Unit,
+    onLinkSelected: () -> Unit
 ) {
     val books by viewModel.libraryBooks.collectAsState(initial = emptyList())
     val uiState by viewModel.viewState.collectAsState()
@@ -118,6 +120,7 @@ fun LibraryScreenView(
                 onSelect = onSelect,
                 onAboutClicked = onAboutClicked,
                 onFileSelected = onFileSelected,
+                onLinkSelected = onLinkSelected,
                 onLauncher = {
                     // File picker only allows RANDR, EPUB, TXT, and PDF files
                     launcher.launch(arrayOf("*/*"))
@@ -192,6 +195,16 @@ fun LibraryScreenContent(
                                     )
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("From Link") },
+                                onClick = { onEvent(LibraryScreenEvents.LinkOptionSelected) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Link,
+                                        contentDescription = "Link"
+                                    )
+                                }
+                            )
                         }
                     }
                 }
@@ -210,7 +223,9 @@ fun LibraryScreenContent(
                 } else {
                     LazyColumn {
                         items(filterBooks) { book ->
-                            LaunchedEffect(book.id) { // Runs once per book when it enters composition
+                            // Per loaded copy, not per id: a reloaded library holds new copies of the
+                            // same books, and with the id their times were never calculated.
+                            LaunchedEffect(System.identityHashCode(book)) {
                                 book.calculate()
                             }
                             BookItemView(

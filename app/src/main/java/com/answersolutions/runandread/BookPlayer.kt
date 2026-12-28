@@ -9,6 +9,8 @@ interface BookPlayer {
     fun onFastForward()
     fun onRewind()
     fun onUserChangePosition(value: Float)
+    /** Takes effect right away and keeps the play/pause state. The callback's book already has it. */
+    fun onSpeedChange(speed: Float)
     fun onSaveBookmark()
     fun onDeleteBookmark(bookmark: Bookmark)
     fun onClose()

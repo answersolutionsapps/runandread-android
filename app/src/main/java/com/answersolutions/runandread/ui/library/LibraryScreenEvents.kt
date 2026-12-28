@@ -12,6 +12,7 @@ sealed class LibraryScreenEvents {
     data object DismissRequest : LibraryScreenEvents()
     data object FileOptionSelected : LibraryScreenEvents()
     data object ClipboardOptionSelected : LibraryScreenEvents()
+    data object LinkOptionSelected : LibraryScreenEvents()
 }
 
 fun LibraryScreenEvents.onEvent(
@@ -20,6 +21,7 @@ fun LibraryScreenEvents.onEvent(
     onSelect: (RunAndReadBook) -> Unit,
     onAboutClicked: () -> Unit,
     onFileSelected: (EBookFile) -> Unit,
+    onLinkSelected: () -> Unit,
     onLauncher: () -> Unit
 ) {
 
@@ -33,6 +35,11 @@ fun LibraryScreenEvents.onEvent(
             model.onShowNewBookPicker(false)
             // File picker only allows EPUB, TXT, and PDF files
             onLauncher()
+        }
+
+        LibraryScreenEvents.LinkOptionSelected -> {
+            model.onShowNewBookPicker(false)
+            onLinkSelected()
         }
 
         LibraryScreenEvents.ClipboardOptionSelected -> {

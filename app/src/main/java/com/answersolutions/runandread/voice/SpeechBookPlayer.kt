@@ -371,6 +371,27 @@ class SpeechBookPlayer(
         seekTo(value.toInt(), play = isPlaying)
     }
 
+    override fun onSpeedChange(speed: Float) {
+        val book = speakingCallback.book as? Book ?: return
+        if (!isReady) return
+        selectedSpeechRate = speed
+        textToSpeech?.setSpeechRate(speed)
+        // Bookmark titles start with the listening time, which depends on the speed.
+        val updatedBookmarks = book.bookmarks.map { it.copy(title = titleForBookmark(it.position)) }
+        book.bookmarks.clear()
+        book.bookmarks.addAll(updatedBookmarks)
+        speakingCallback.onUpdateUI(
+            speakingCallback.viewState.value.copy(
+                progressTime = calculateElapsedTime(currentWordIndex).formatSecondsToHMS(),
+                totalTimeString = calculateElapsedTime(words.size).formatSecondsToHMS(),
+                bookmarks = updatedBookmarks
+            )
+        )
+        // The rate counts for new utterances only: read on from the current word with it.
+        // Paused, the next Play does that anyway.
+        if (isPlaying) playNextFrame()
+    }
+
     private fun seekTo(wordIndex: Int, play: Boolean) {
         if (!isReady) return
         val wasPlaying = isPlaying

@@ -17,7 +17,11 @@ sealed class RunAndReadBook {
     abstract val title: String
     abstract val author: String
     abstract val language: String
+    /** The speed the book is played at. */
     abstract val voiceRate: Float
+
+    /** The speed chosen in settings, or null while the player has never left it. */
+    abstract val settingsRate: Float?
     abstract val lastPosition: Int
     abstract val updated: Long
     abstract val bookmarks: MutableList<Bookmark>
@@ -93,4 +97,13 @@ fun RunAndReadBook.withProgress(
         bookmarks = bookmarks.toMutableList(),
         updated = updated
     )
+}
+
+/** The speed chosen in settings, which the player can leave and return to. */
+val RunAndReadBook.settingsSpeed: Float get() = settingsRate ?: voiceRate
+
+/** Copy of this book played at another speed. The one chosen in settings is remembered. */
+fun RunAndReadBook.withPlayerSpeed(speed: Float): RunAndReadBook = when (this) {
+    is Book -> copy(voiceRate = speed, settingsRate = settingsSpeed)
+    is AudioBook -> copy(voiceRate = speed, settingsRate = settingsSpeed)
 }

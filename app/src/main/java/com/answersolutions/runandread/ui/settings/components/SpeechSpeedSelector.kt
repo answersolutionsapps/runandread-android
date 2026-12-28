@@ -22,19 +22,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.answersolutions.runandread.ui.theme.RunAndReadTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+/** The speeds offered in the settings and on the player screen. */
+val SPEECH_SPEEDS = listOf(0.25f, 0.5f, 0.75f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f, 2.0f)
+
 @Composable
 fun SpeechSpeedSelector(
     defaultSpeed: Float,
     onSpeedSelected: (Float) -> Unit
 ) {
-    val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val speeds = SPEECH_SPEEDS
     var selectedSpeed by remember { mutableFloatStateOf(defaultSpeed) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -84,7 +86,8 @@ fun SpeechSpeedSelector(
                 ) {
                     Text(
                         text = String.format(Locale.getDefault(), "%.2f", speed),
-                        color = if (selectedSpeed == speed) MaterialTheme.colorScheme.surface else Color.Black,
+                        color = if (selectedSpeed == speed) MaterialTheme.colorScheme.surface
+                        else MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.padding(8.dp)
                     )
