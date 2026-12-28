@@ -39,10 +39,6 @@ fun RunAndReadVoice.toLocale(): Locale {
     return language.toLocale()
 }
 
-fun RunAndReadVoice.isVoiceNotInstalled(): Boolean {
-    return features?.contains("notInstalled") != true
-}
-
 fun String.toLocale(): Locale {
     val parts = this.split("_")
     return when (parts.size) {
@@ -93,7 +89,7 @@ class VoiceSelectorViewModel @Inject constructor(
         }
     }
 
-    fun nameToVoice(name: String, language: String): RunAndReadVoice {
+    fun nameToVoice(name: String, language: String): RunAndReadVoice? {
         return repository.nameToVoice(name, language)
     }
 }

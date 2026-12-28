@@ -11,7 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.navigation.compose.NavHost
@@ -29,7 +28,8 @@ import com.answersolutions.runandread.ui.settings.BookSettingsViewModel
 import com.answersolutions.runandread.ui.theme.RunAndReadTheme
 import com.answersolutions.runandread.voice.VoiceSelectorViewModel
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.flow.filterNotNull
+import com.answersolutions.runandread.ui.navigation.execute
+import timber.log.Timber
 import androidx.core.net.toUri
 
 
@@ -64,13 +64,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val navController = rememberNavController()
-            // Observe navigation events, life cycle aware
-            LaunchedEffect(Unit) {
-                snapshotFlow { navController.currentBackStackEntry }
-                    .filterNotNull()
-                    .collect {
-                        navigationViewModel.onNavigationEvents(navController)
-                    }
+            // One collector per composition: it stops when the activity is recreated.
+            LaunchedEffect(navController) {
+                navigationViewModel.navigationEvents.collect { command ->
+                    navController.execute(command)
+                }
             }
             LaunchedEffect("init") {
                 voiceSelectorViewModel.loadVoices()
@@ -109,7 +107,7 @@ class MainActivity : ComponentActivity() {
                                     navigationViewModel.resetAndNavigateTo(Screen.Home)
                                 } else {
                                     libraryViewModel.onSelectBook(book)
-                                    if (navController.graph.nodes.isEmpty) {
+                                    if (navController.previousBackStackEntry == null) {
                                         navigationViewModel.resetAndNavigateTo(Screen.Player)
                                     } else {
                                         navigationViewModel.popBack()
@@ -129,7 +127,9 @@ class MainActivity : ComponentActivity() {
                         PlayerScreenView(
                             onBackToLibrary = {
                                 libraryViewModel.onUnselectBook()
-                                if (navController.graph.nodes.isEmpty) {
+                                // After a cold start straight into the player there is no
+                                // library screen below it yet.
+                                if (navController.previousBackStackEntry == null) {
                                     navigationViewModel.resetAndNavigateTo(Screen.Home)
                                 } else {
                                     navigationViewModel.popBack()
@@ -173,21 +173,30 @@ class MainActivity : ComponentActivity() {
 
     fun openExternalLink(url: String) {
         val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-        startActivity(intent)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Timber.e(e, "No app can open $url")
+        }
     }
 
     fun sendEmailToSupport() {
         val text = prepareBugReport()
         val sendIntent = Intent().apply {
             action = Intent.ACTION_SEND
-            putExtra(Intent.EXTRA_EMAIL, "support@answersolutions.net")
+            // EXTRA_EMAIL must be an array, a plain String leaves the "To" field empty.
+            putExtra(Intent.EXTRA_EMAIL, arrayOf("support@answersolutions.net"))
             putExtra(Intent.EXTRA_SUBJECT, "RunAndRead Support")
             putExtra(Intent.EXTRA_TEXT, text)
             type = "text/plain"
         }
 
         val shareIntent = Intent.createChooser(sendIntent, "RunAndRead Support")
-        startActivity(shareIntent)
+        try {
+            startActivity(shareIntent)
+        } catch (e: ActivityNotFoundException) {
+            Timber.e(e, "No app can send the support email")
+        }
     }
 
     private fun prepareBugReport(name: String = "RunAndRead"): String {

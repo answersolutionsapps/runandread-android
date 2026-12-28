@@ -1,10 +1,11 @@
 package com.answersolutions.runandread.data.repository
 
-import android.speech.tts.Voice
 import com.answersolutions.runandread.data.datasource.VoiceDataSource
 import com.answersolutions.runandread.voice.RunAndReadVoice
-import com.answersolutions.runandread.voice.languageId
-import com.answersolutions.runandread.voice.toRunAndReadVoice
+import com.answersolutions.runandread.voice.bestVoiceFor
+import com.answersolutions.runandread.voice.resolveVoice
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import javax.inject.Inject
 
@@ -12,30 +13,32 @@ class VoiceRepository @Inject constructor(
     private val voiceDataSource: VoiceDataSource
 ) {
     private var availableVoices: Set<RunAndReadVoice> = setOf()
+    private val loadMutex = Mutex()
 
-    suspend fun fetchAvailableVoices(): Set<RunAndReadVoice> {
+    suspend fun fetchAvailableVoices(): Set<RunAndReadVoice> = loadMutex.withLock {
         availableVoices = voiceDataSource.loadVoices()
-        return availableVoices
+        availableVoices
+    }
+
+    /** Waits for the first voice load, so callers never resolve a voice against an empty list. */
+    suspend fun ensureLoaded() {
+        loadMutex.withLock {
+            if (availableVoices.isEmpty()) {
+                availableVoices = voiceDataSource.loadVoices()
+            }
+        }
     }
 
     fun getAvailableLocales(): Set<Locale> {
         return voiceDataSource.getAvailableLocales()
     }
 
-    fun nameToVoice(name: String, language: String): RunAndReadVoice {
-        val voices = availableVoices.filter { it.locale.languageId() == language && it.name == name }
-        return voices.firstOrNull() ?: defaultVoice()
+    /** The saved voice if it still exists, otherwise the best voice for the language, or null. */
+    fun nameToVoice(name: String, language: String): RunAndReadVoice? {
+        return availableVoices.resolveVoice(name, language)
     }
 
-    fun localeToVoice(locale: Locale): RunAndReadVoice {
-        return availableVoices.firstOrNull { it.locale.languageId() == locale.languageId() } ?: defaultVoice()
-    }
-
-    fun languageToLocale(language: String): Locale {
-        return getAvailableLocales().firstOrNull { it.languageId() == language } ?: Locale.getDefault()
-    }
-
-    private fun defaultVoice(): RunAndReadVoice {
-        return Voice("No voices installed", Locale.getDefault(), 5, 5, false, null).toRunAndReadVoice()
+    fun bestVoiceFor(language: String): RunAndReadVoice? {
+        return availableVoices.bestVoiceFor(language)
     }
 }

@@ -223,7 +223,7 @@ fun BookSettingsScreenContent(
     recentLocales: List<String>,
     availableLocales: List<Locale>,
     availableVoices: List<RunAndReadVoice>,
-    selectedVoice: RunAndReadVoice,
+    selectedVoice: RunAndReadVoice?,
     selectedRate: Float,
     selectedLanguage: Locale,
     onEvent: (BookSettingsEvent) -> Unit
@@ -334,7 +334,7 @@ fun BookSettingsScreenContent(
                         Row {
                             if (bookState.book is Book) {
                                 NiceButton(
-                                    title = selectedVoice.name,
+                                    title = selectedVoice?.name ?: "No voices installed",
                                     clickHandler = {
                                         showVoiceDialog.value = true
                                     },
@@ -355,7 +355,7 @@ fun BookSettingsScreenContent(
                                     if (bookState.book is Book) {
                                         BookSettingsEvent.PlayVoiceSample(
                                             selectedLanguage,
-                                            selectedVoice.toVoice(),
+                                            selectedVoice?.toVoice(),
                                             selectedRate
                                         )
                                     } else {
@@ -579,7 +579,7 @@ fun BookTitleSection(
             ),
             modifier = Modifier.fillMaxWidth(),
             trailingIcon = {
-                if (title.isNotEmpty()) {
+                if (author.isNotEmpty()) {
                     IconButton(onClick = { onAuthorChanged("") }) {
                         Icon(
                             imageVector = Icons.Default.Clear,

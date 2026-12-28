@@ -12,6 +12,12 @@ interface LibraryRepository {
     fun getLibraryBooks(): Flow<List<RunAndReadBook>>
     suspend fun addBook(book: RunAndReadBook)
     suspend fun updateBook(book: RunAndReadBook)
+
+    /** Applies [transform] to the stored version of the book and saves it. Returns the saved book. */
+    suspend fun updateBook(
+        bookId: String,
+        transform: (RunAndReadBook) -> RunAndReadBook
+    ): RunAndReadBook?
     suspend fun deleteBook(book: RunAndReadBook)
 
     suspend fun selectBook(bookId: String)
@@ -39,6 +45,11 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun addBook(book: RunAndReadBook) = diskDataSource.addBook(book)
     override suspend fun updateBook(book: RunAndReadBook) = diskDataSource.updateBook(book)
+    override suspend fun updateBook(
+        bookId: String,
+        transform: (RunAndReadBook) -> RunAndReadBook
+    ): RunAndReadBook? = diskDataSource.updateBook(bookId, transform)
+
     override suspend fun deleteBook(book: RunAndReadBook) = diskDataSource.deleteBook(book)
 
     override suspend fun selectBook(bookId: String) = diskDataSource.selectBook(bookId)

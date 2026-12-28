@@ -108,7 +108,9 @@ class PlayerService : Service() {
 
             ACTION_SERVICE_STOP -> stopSelf()
         }
-        return START_STICKY
+        // Not sticky: after a process death there is no player to control, and a restarted
+        // service would sit there forever without a book.
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

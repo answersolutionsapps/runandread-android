@@ -103,9 +103,7 @@ fun PreviewBookItemView() {
     RunAndReadTheme {
         Column(modifier = Modifier.background(MaterialTheme.colorScheme.background)) {
             BookItemView(
-                item = RunAndReadBook.sampleBooks().first().apply {
-                    lazyCalculate {}
-                },
+                item = RunAndReadBook.sampleBooks().first(),
                 onSelect = { println("Book selected") }
             )
             HorizontalDivider()

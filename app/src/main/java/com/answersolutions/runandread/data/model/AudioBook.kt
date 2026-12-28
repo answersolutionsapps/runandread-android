@@ -2,12 +2,11 @@ package com.answersolutions.runandread.data.model
 
 import com.answersolutions.extensions.formatSecondsToHMS
 import com.answersolutions.runandread.voice.languageId
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import timber.log.Timber
 import java.util.*
 
 import android.media.MediaMetadataRetriever
@@ -34,26 +33,16 @@ data class AudioBook(
 
     override fun playerType(): BookPlayerType = BookPlayerType.AUDIO
 
-    override fun lazyCalculate(completion: () -> Unit) {
-        _state.value = _state.value.copy(isCalculating = true)
-
-        coroutineScope.launch(Dispatchers.IO) {
-            val duration = calculateDuration()
-            val formattedTotalTime = (duration / voiceRate).toDouble().formatSecondsToHMS()
-            val formattedElapsedTime = (lastPosition / voiceRate).toDouble().formatSecondsToHMS()
-
-            withContext(Dispatchers.Main) {
-                _state.value = BookUIState(
-                    isCompleted = duration <= lastPosition,
-                    isCalculating = false,
-                    progressTime = formattedElapsedTime,
-                    totalTime = formattedTotalTime,
-                    totalTimeSeconds = (duration / voiceRate).toLong()
-                )
-                completion()
-            }
-            coroutineScope.cancel()
-        }
+    override suspend fun calculate() {
+        if (!_state.value.isCalculating) return
+        val duration = withContext(Dispatchers.IO) { calculateDuration() }
+        _state.value = BookUIState(
+            isCompleted = duration <= lastPosition,
+            isCalculating = false,
+            progressTime = (lastPosition / voiceRate).toDouble().formatSecondsToHMS(),
+            totalTime = (duration / voiceRate).toDouble().formatSecondsToHMS(),
+            totalTimeSeconds = (duration / voiceRate).toLong()
+        )
     }
 
     private fun calculateDuration(): Int {
@@ -65,7 +54,7 @@ data class AudioBook(
                 ?.div(1000) // Convert ms to seconds
                 ?.toInt() ?: 0
         } catch (e: Exception) {
-            e.printStackTrace()
+            Timber.e(e, "Unable to read the audio duration")
             0
         } finally {
             retriever.release()

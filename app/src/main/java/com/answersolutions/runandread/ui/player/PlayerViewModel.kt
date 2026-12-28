@@ -2,6 +2,7 @@ package com.answersolutions.runandread.ui.player
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,7 @@ import com.answersolutions.runandread.data.model.AudioBook
 import com.answersolutions.runandread.data.model.Book
 import com.answersolutions.runandread.data.model.Bookmark
 import com.answersolutions.runandread.data.model.RunAndReadBook
+import com.answersolutions.runandread.data.model.withProgress
 import com.answersolutions.runandread.data.repository.LibraryRepository
 import com.answersolutions.runandread.data.repository.PlayerStateRepository
 import com.answersolutions.runandread.data.repository.VoiceRepository
@@ -28,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
+import java.io.IOException
 import javax.inject.Inject
 
 object TextTimeRelationsTools {
@@ -91,6 +95,16 @@ object TextTimeRelationsTools {
         // Join words into a substring for bookmark preview
         return extendedText.subList(startIndex, endIndex).joinToString(" ")
     }
+
+    /**
+     * The audiobook slider shows listening time, which is media time divided by the playback
+     * rate. Converts a slider value (seconds) back to a media position in milliseconds.
+     */
+    fun sliderValueToPositionMs(sliderSeconds: Float, voiceRate: Float, durationMs: Long): Long {
+        val rate = if (voiceRate > 0f) voiceRate else 1f
+        val position = (sliderSeconds.toDouble() * rate * 1000.0).toLong().coerceAtLeast(0L)
+        return if (durationMs > 0) position.coerceAtMost(durationMs) else position
+    }
 }
 
 @HiltViewModel
@@ -105,16 +119,33 @@ class PlayerViewModel @Inject constructor(
 
     override var book: RunAndReadBook? = null
     private var player: BookPlayer? = null
+    private var lastSavedAt = 0L
 
+    /**
+     * Stores only the playback progress (position, bookmarks) on top of the version on disk,
+     * so it can never undo title, voice or speed changes made in the settings screen.
+     */
     fun saveBookChanges() {
+        val current = book ?: return
+        val lastPosition = current.lastPosition
+        val updated = current.updated
+        // Snapshot on the main thread: the list is mutated by the player.
+        val bookmarks = current.bookmarks.toList()
+        lastSavedAt = SystemClock.elapsedRealtime()
         viewModelScope.launch {
-            book?.let {
-                libraryRepository.updateBook(it)
+            try {
+                libraryRepository.updateBook(current.id) {
+                    it.withProgress(lastPosition, bookmarks, updated)
+                }
+            } catch (e: IOException) {
+                Timber.e(e, "Unable to save the book progress")
             }
         }
     }
 
     data class PlayerUIState(
+        val isLoading: Boolean = true,
+        val error: String? = null,
         val totalTime: Double = 0.0,
         val isSpeaking: Boolean = false,
         val progress: Float = 0f,
@@ -158,11 +189,14 @@ class PlayerViewModel @Inject constructor(
             book?.let { book ->
                 player = when (book) {
                     is Book -> {
+                        // The voice list loads at app start. Wait for it, otherwise a cold
+                        // start straight into the player would not find the saved voice.
+                        repository.ensureLoaded()
                         val voice =
                             repository.nameToVoice(book.voiceIdentifier, book.language)
                         SpeechBookPlayer(
                             application,
-                            voice = voice.toVoice(),
+                            voice = voice?.toVoice(),
                             speakingCallback = this@PlayerViewModel
                         )
                     }
@@ -183,6 +217,12 @@ class PlayerViewModel @Inject constructor(
                 playerStateRepository.setCurrentBook(book)
 
                 startPlaybackService()
+            } ?: run {
+                // The selected book is gone or its file is unreadable.
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    error = "This book could not be opened."
+                )
             }
         }
     }
@@ -246,12 +286,15 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCompleted() {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(isSpeaking = false)
-        }
+        resetSpeakingState()
+        saveBookChanges()
     }
 
-    override fun onStop() = resetSpeakingState()
+    override fun onStop() {
+        resetSpeakingState()
+        // Every pause is a save point, whoever caused it (user, call, unplugged headphones).
+        saveBookChanges()
+    }
 
     override fun onReady(uiState: PlayerUIState) {
         viewModelScope.launch {
@@ -273,8 +316,14 @@ class PlayerViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             book = updatedBook
-            _state.value = pUIState
+            // The player builds pUIState from a snapshot it took earlier. Whether we are
+            // speaking is decided by onStart/onStop only: a snapshot taken just before
+            // onStart landed would switch the button back to "play" while the book plays.
+            _state.value = pUIState.copy(isSpeaking = _state.value.isSpeaking)
             _highlightingState.value = hUIState
+            if (SystemClock.elapsedRealtime() - lastSavedAt >= SAVE_INTERVAL_MS) {
+                saveBookChanges()
+            }
             playbackProgressCallBack(
                 _state.value.progress.toLong(),
                 _state.value.totalTime.toLong(),
@@ -303,6 +352,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     var playbackProgressCallBack: (Long, Long, Boolean) -> Unit = { _, _, _ -> }
+
+    private companion object {
+        // A killed process loses at most this much listening progress.
+        const val SAVE_INTERVAL_MS = 15_000L
+    }
 
     fun currentTimeElapsed(): Long {
         return playerUseCase.getCurrentTimeElapsed()
