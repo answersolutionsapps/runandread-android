@@ -10,6 +10,7 @@ interface PlayerUseCase {
     suspend fun fastForward()
     suspend fun fastRewind()
     suspend fun seekTo(position: Long)
+    suspend fun setSpeed(speed: Float)
     fun getCurrentPosition(): Flow<Long>
     fun getPlaybackState(): Flow<PlaybackState>
     fun setBookPlayer(player: BookPlayer)

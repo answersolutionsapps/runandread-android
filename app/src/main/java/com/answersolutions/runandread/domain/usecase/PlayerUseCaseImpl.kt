@@ -43,6 +43,10 @@ class PlayerUseCaseImpl @Inject constructor(
         bookPlayer?.onUserChangePosition(position.toFloat())
     }
     
+    override suspend fun setSpeed(speed: Float) {
+        bookPlayer?.onSpeedChange(speed)
+    }
+
     override fun getCurrentPosition(): Flow<Long> = 
         playerStateRepository.getCurrentPosition()
     

@@ -94,3 +94,9 @@ fun RunAndReadBook.withProgress(
         updated = updated
     )
 }
+
+/** Copy of this book with only the playback speed replaced. */
+fun RunAndReadBook.withVoiceRate(voiceRate: Float): RunAndReadBook = when (this) {
+    is Book -> copy(voiceRate = voiceRate)
+    is AudioBook -> copy(voiceRate = voiceRate)
+}

@@ -1,5 +1,9 @@
 package com.answersolutions.runandread.ui
 
+import java.util.Locale
+import com.answersolutions.runandread.ui.settings.components.SPEECH_SPEEDS
+import com.answersolutions.runandread.ui.player.components.speedLabel
+import com.answersolutions.runandread.data.model.withVoiceRate
 import com.answersolutions.runandread.data.model.AudioBook
 import com.answersolutions.runandread.data.model.Book
 import com.answersolutions.runandread.data.model.Bookmark
@@ -132,6 +136,21 @@ class BookEditsTest {
         assertEquals(120, edited.lastPosition)
         assertEquals(listOf(Bookmark(60, "one minute")), edited.bookmarks)
         assertEquals("/audio.mp3", edited.audioFilePath)
+    }
+
+    @Test
+    fun `withVoiceRate replaces only the speed`() {
+        val saved = book(lastPosition = 7)
+
+        assertEquals(saved.copy(voiceRate = 2f), saved.withVoiceRate(2f))
+    }
+
+    @Test
+    fun `speed labels drop useless zeros`() {
+        assertEquals(
+            listOf("0.25×", "0.5×", "0.75×", "0.9×", "1×", "1.1×", "1.25×", "1.5×", "2×"),
+            SPEECH_SPEEDS.map { speedLabel(it, Locale.US) }
+        )
     }
 
     @Test

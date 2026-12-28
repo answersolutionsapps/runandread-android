@@ -14,6 +14,7 @@ sealed class PlayerEvent {
     data class BookmarkClick(val position: Float) : PlayerEvent()
     data class DeleteBookmark(val bookmark: Bookmark) : PlayerEvent()
     data class SliderValueChange(val value: Float) : PlayerEvent()
+    data class SpeedSelected(val speed: Float) : PlayerEvent()
 }
 
 fun PlayerEvent.onEvent(
@@ -39,5 +40,6 @@ fun PlayerEvent.onEvent(
         is PlayerEvent.BookmarkClick -> model.playFromBookmark(this.position.toInt())
         is PlayerEvent.DeleteBookmark -> model.deleteBookmark(this.bookmark)
         is PlayerEvent.SliderValueChange -> model.onSliderValueChange(this.value)
+        is PlayerEvent.SpeedSelected -> model.changeSpeed(this.speed)
     }
 }
